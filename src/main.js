@@ -119,31 +119,55 @@ const PAYLOADS = [
 ];
 
 async function payload_download_url(payload) {
-  if (payload.asset === null) return `https://raw.githubusercontent.com/${payload.repo}/${payload.branch}/${payload.path}`;
+  if (payload.asset === null) return { url: `https://raw.githubusercontent.com/${payload.repo}/${payload.branch}/${payload.path}`, version: null };
   const response = await fetch(`https://api.github.com/repos/${payload.repo}/releases/latest`);
   if (!response.ok) throw new Error(`GitHub API HTTP ${response.status}`);
   const release = await response.json();
   const asset = (release.assets || []).find((a) => a.name === payload.asset);
   if (!asset) throw new Error(`no ${payload.asset} in release ${release.tag_name}`);
-  return asset.browser_download_url;
+  return { url: asset.browser_download_url, version: release.tag_name };
 }
 
-async function ensure_payload(payload) {
-  // Check if the payload already exists locally.
+// The installed version is remembered in localStorage. The PS5 browser keeps
+// no filesystem we can stat, so a prior download only counts as installed if
+// its version tag matches the latest release we just resolved.
+function payload_installed_version(payload) {
   try {
-    const response = await fetch(payload.local);
-    if (response.ok) {
-      logger.info(`${payload.name} installed.`);
-      return true;
-    }
+    return localStorage.getItem('elnino.' + payload.filename + '.version');
   } catch (e) {
-    // Not found locally, will fetch from GitHub below.
+    return null;
+  }
+}
+
+function payload_remember_version(payload, version) {
+  try {
+    localStorage.setItem('elnino.' + payload.filename + '.version', version || '');
+  } catch (e) {}
+}
+
+function payload_enabled(payload) {
+  try {
+    return localStorage.getItem('elnino.' + payload.filename + '.enabled') !== '0';
+  } catch (e) {
+    return true;
+  }
+}
+
+function payload_set_enabled(payload, enabled) {
+  try {
+    localStorage.setItem('elnino.' + payload.filename + '.enabled', enabled ? '1' : '0');
+  } catch (e) {}
+}
+
+async function ensure_payload(payload, force) {
+  if (!force && payload_installed_version(payload) === payload._latest_version) {
+    logger.info(`${payload.name} ${payload._latest_version} already installed.`);
+    return true;
   }
 
-  logger.info(`Fetching ${payload.name} from GitHub...`);
+  logger.info(force ? `Updating ${payload.name} to ${payload._latest_version}...` : `Fetching ${payload.name} ${payload._latest_version} from GitHub...`);
   try {
-    const url = await payload_download_url(payload);
-    const response = await fetch(url);
+    const response = await fetch(payload._url);
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const blob = await response.blob();
 
@@ -155,7 +179,8 @@ async function ensure_payload(payload) {
     a.click();
     URL.revokeObjectURL(object_url);
 
-    logger.info(`${payload.name} downloaded from GitHub.`);
+    payload_remember_version(payload, payload._latest_version);
+    logger.info(`${payload.name} ${payload._latest_version} downloaded.`);
     return true;
   } catch (e) {
     logger.error(`Failed to fetch ${payload.name}: ` + e.message);
@@ -164,9 +189,85 @@ async function ensure_payload(payload) {
 }
 
 async function ensure_all_payloads() {
+  // Resolve latest versions first so each row can report its status.
+  await Promise.all(
+    PAYLOADS.map(async (payload) => {
+      try {
+        const resolved = await payload_download_url(payload);
+        payload._url = resolved.url;
+        payload._latest_version = resolved.version || 'repo';
+      } catch (e) {
+        payload._error = e.message;
+      }
+    }),
+  );
+  render_payloads();
+
   const results = await Promise.all(PAYLOADS.map(ensure_payload));
   if (results.every(Boolean)) logger.info('All payloads installed.');
   return results.every(Boolean);
+}
+//#endregion
+
+//#region Payload UI
+// Renders the payload panel: one row per payload with its latest version,
+// install state, and an enable toggle. Rows are refreshed as checks finish.
+function render_payloads() {
+  const list = document.getElementById('payload-list');
+  if (!list) return;
+  list.textContent = '';
+
+  for (const payload of PAYLOADS) {
+    const row = document.createElement('div');
+    row.className = 'payload-row';
+
+    const name = document.createElement('strong');
+    name.textContent = payload.name;
+    row.appendChild(name);
+
+    const version = document.createElement('span');
+    version.className = 'payload-version';
+    row.appendChild(version);
+
+    const state = document.createElement('span');
+    state.className = 'payload-state';
+    row.appendChild(state);
+
+    const toggle = document.createElement('label');
+    toggle.className = 'payload-toggle';
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.checked = payload_enabled(payload);
+    checkbox.disabled = payload._latest_version === undefined;
+    checkbox.addEventListener('change', () => {
+      payload_set_enabled(payload, checkbox.checked);
+      logger.info(`${payload.name} ${checkbox.checked ? 'enabled' : 'disabled'}.`);
+    });
+    toggle.appendChild(checkbox);
+    toggle.appendChild(document.createTextNode('enable'));
+    row.appendChild(toggle);
+
+    if (payload._error) {
+      state.textContent = '✗ ' + payload._error;
+      state.className += ' payload-bad';
+    } else if (payload._latest_version === undefined) {
+      version.textContent = 'checking…';
+    } else {
+      version.textContent = payload._latest_version;
+      const installed = payload_installed_version(payload);
+      if (installed === payload._latest_version) {
+        state.textContent = '✓ installed';
+        state.className += ' payload-ok';
+      } else if (installed) {
+        state.textContent = '↻ update available';
+        state.className += ' payload-warn';
+      } else {
+        state.textContent = '· not installed';
+      }
+    }
+
+    list.appendChild(row);
+  }
 }
 //#endregion
 
