@@ -74,6 +74,46 @@ function load_script(src) {
 }
 //#endregion
 
+//#region Payload Manager Install
+// Auto-install the latest payload manager from GitHub if not already present.
+const PAYLOAD_MANAGER_URL = 'https://raw.githubusercontent.com/BreadJS/elnino/main/payloads/pldmgr_v0.6.6.elf';
+const PAYLOAD_MANAGER_LOCAL = 'payloads/pldmgr_v0.6.6.elf';
+
+async function ensure_payload_manager() {
+  // Check if pldmgr already exists in the filesystem (PS5 local install).
+  // Since this runs in the browser context, we just try fetching the local copy.
+  try {
+    const response = await fetch(PAYLOAD_MANAGER_LOCAL);
+    if (response.ok) {
+      logger.info('Payload manager installed.');
+      return;
+    }
+  } catch (e) {
+    // Not found locally, will fetch from GitHub below.
+  }
+
+  // Fetch the latest from GitHub.
+  logger.info('Fetching payload manager from GitHub...');
+  try {
+    const response = await fetch(PAYLOAD_MANAGER_URL);
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const blob = await response.blob();
+    
+    // Save via a download link (browser will cache it for future loads).
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'pldmgr_v0.6.6.elf';
+    a.click();
+    URL.revokeObjectURL(url);
+    
+    logger.info('Payload manager downloaded from GitHub.');
+  } catch (e) {
+    logger.error('Failed to fetch payload manager: ' + e.message);
+  }
+}
+//#endregion
+
 //#region Bootstrap
 async function main() {
   await load_script('src/core.js');
@@ -100,6 +140,8 @@ async function main() {
   }
 
   logger.info(`Detected PS5 firmware ${FW_VERSION} — supported.`);
+
+  await ensure_payload_manager();
 
   await load_script(`src/firmware/offsets/${FW_VERSION}.js`);
   if (typeof OFFSETS === 'undefined' || OFFSETS.firmware !== FW_VERSION) {
