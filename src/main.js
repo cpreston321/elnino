@@ -75,24 +75,61 @@ function load_script(src) {
 //#endregion
 
 //#region Payload Install
-// Auto-install payloads from GitHub if not already present.
+// Auto-install the latest release payload from GitHub if not already present.
+// Each entry resolves its download URL at runtime via the GitHub releases API,
+// so a new release is picked up without editing this file.
 const PAYLOADS = [
   {
-    name: 'pldmgr',
-    url: 'https://raw.githubusercontent.com/BreadJS/elnino/main/payloads/pldmgr_v0.6.6.elf',
+    name: 'payload manager',
+    repo: 'BreadJS/elnino',
+    branch: 'main',
+    asset: null, // not a release: fetch the repo copy directly
+    path: 'payloads/pldmgr_v0.6.6.elf',
     local: 'payloads/pldmgr_v0.6.6.elf',
     filename: 'pldmgr_v0.6.6.elf',
   },
   {
-    name: 'kstuff',
-    url: 'https://github.com/EchoStretch/kstuff-ng/releases/download/v1.05/kstuff.elf',
+    name: 'kstuff-ng',
+    repo: 'EchoStretch/kstuff-ng',
+    asset: 'kstuff.elf',
     local: 'payloads/kstuff.elf',
     filename: 'kstuff.elf',
   },
+  {
+    name: 'ShadowMountPlus',
+    repo: 'drakmor/ShadowMountPlus',
+    asset: 'shadowmountplus.elf',
+    local: 'payloads/shadowmountplus.elf',
+    filename: 'shadowmountplus.elf',
+  },
+  {
+    name: 'nanoDNS',
+    repo: 'drakmor/nanoDNS',
+    asset: 'nanodns.elf',
+    local: 'payloads/nanodns.elf',
+    filename: 'nanodns.elf',
+  },
+  {
+    name: 'ftpsrv',
+    repo: 'ps5-payload-dev/ftpsrv',
+    asset: 'ftpsrv-ps5.elf',
+    local: 'payloads/ftpsrv-ps5.elf',
+    filename: 'ftpsrv-ps5.elf',
+  },
 ];
 
+async function payload_download_url(payload) {
+  if (payload.asset === null) return `https://raw.githubusercontent.com/${payload.repo}/${payload.branch}/${payload.path}`;
+  const response = await fetch(`https://api.github.com/repos/${payload.repo}/releases/latest`);
+  if (!response.ok) throw new Error(`GitHub API HTTP ${response.status}`);
+  const release = await response.json();
+  const asset = (release.assets || []).find((a) => a.name === payload.asset);
+  if (!asset) throw new Error(`no ${payload.asset} in release ${release.tag_name}`);
+  return asset.browser_download_url;
+}
+
 async function ensure_payload(payload) {
-  // Check if payload already exists locally.
+  // Check if the payload already exists locally.
   try {
     const response = await fetch(payload.local);
     if (response.ok) {
@@ -103,21 +140,21 @@ async function ensure_payload(payload) {
     // Not found locally, will fetch from GitHub below.
   }
 
-  // Fetch from GitHub.
   logger.info(`Fetching ${payload.name} from GitHub...`);
   try {
-    const response = await fetch(payload.url);
+    const url = await payload_download_url(payload);
+    const response = await fetch(url);
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const blob = await response.blob();
-    
+
     // Save via a download link (browser will cache it for future loads).
-    const url = URL.createObjectURL(blob);
+    const object_url = URL.createObjectURL(blob);
     const a = document.createElement('a');
-    a.href = url;
+    a.href = object_url;
     a.download = payload.filename;
     a.click();
-    URL.revokeObjectURL(url);
-    
+    URL.revokeObjectURL(object_url);
+
     logger.info(`${payload.name} downloaded from GitHub.`);
     return true;
   } catch (e) {
@@ -128,9 +165,8 @@ async function ensure_payload(payload) {
 
 async function ensure_all_payloads() {
   const results = await Promise.all(PAYLOADS.map(ensure_payload));
-  const ok = results.every(Boolean);
-  if (ok) logger.info('All payloads installed.');
-  return ok;
+  if (results.every(Boolean)) logger.info('All payloads installed.');
+  return results.every(Boolean);
 }
 //#endregion
 
