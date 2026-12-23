@@ -74,28 +74,39 @@ function load_script(src) {
 }
 //#endregion
 
-//#region Payload Manager Install
-// Auto-install the latest payload manager from GitHub if not already present.
-const PAYLOAD_MANAGER_URL = 'https://raw.githubusercontent.com/BreadJS/elnino/main/payloads/pldmgr_v0.6.6.elf';
-const PAYLOAD_MANAGER_LOCAL = 'payloads/pldmgr_v0.6.6.elf';
+//#region Payload Install
+// Auto-install payloads from GitHub if not already present.
+const PAYLOADS = [
+  {
+    name: 'pldmgr',
+    url: 'https://raw.githubusercontent.com/BreadJS/elnino/main/payloads/pldmgr_v0.6.6.elf',
+    local: 'payloads/pldmgr_v0.6.6.elf',
+    filename: 'pldmgr_v0.6.6.elf',
+  },
+  {
+    name: 'kstuff',
+    url: 'https://github.com/EchoStretch/kstuff-ng/releases/download/v1.05/kstuff.elf',
+    local: 'payloads/kstuff.elf',
+    filename: 'kstuff.elf',
+  },
+];
 
-async function ensure_payload_manager() {
-  // Check if pldmgr already exists in the filesystem (PS5 local install).
-  // Since this runs in the browser context, we just try fetching the local copy.
+async function ensure_payload(payload) {
+  // Check if payload already exists locally.
   try {
-    const response = await fetch(PAYLOAD_MANAGER_LOCAL);
+    const response = await fetch(payload.local);
     if (response.ok) {
-      logger.info('Payload manager installed.');
-      return;
+      logger.info(`${payload.name} installed.`);
+      return true;
     }
   } catch (e) {
     // Not found locally, will fetch from GitHub below.
   }
 
-  // Fetch the latest from GitHub.
-  logger.info('Fetching payload manager from GitHub...');
+  // Fetch from GitHub.
+  logger.info(`Fetching ${payload.name} from GitHub...`);
   try {
-    const response = await fetch(PAYLOAD_MANAGER_URL);
+    const response = await fetch(payload.url);
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const blob = await response.blob();
     
@@ -103,14 +114,23 @@ async function ensure_payload_manager() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'pldmgr_v0.6.6.elf';
+    a.download = payload.filename;
     a.click();
     URL.revokeObjectURL(url);
     
-    logger.info('Payload manager downloaded from GitHub.');
+    logger.info(`${payload.name} downloaded from GitHub.`);
+    return true;
   } catch (e) {
-    logger.error('Failed to fetch payload manager: ' + e.message);
+    logger.error(`Failed to fetch ${payload.name}: ` + e.message);
+    return false;
   }
+}
+
+async function ensure_all_payloads() {
+  const results = await Promise.all(PAYLOADS.map(ensure_payload));
+  const ok = results.every(Boolean);
+  if (ok) logger.info('All payloads installed.');
+  return ok;
 }
 //#endregion
 
@@ -141,7 +161,7 @@ async function main() {
 
   logger.info(`Detected PS5 firmware ${FW_VERSION} — supported.`);
 
-  await ensure_payload_manager();
+  await ensure_all_payloads();
 
   await load_script(`src/firmware/offsets/${FW_VERSION}.js`);
   if (typeof OFFSETS === 'undefined' || OFFSETS.firmware !== FW_VERSION) {
